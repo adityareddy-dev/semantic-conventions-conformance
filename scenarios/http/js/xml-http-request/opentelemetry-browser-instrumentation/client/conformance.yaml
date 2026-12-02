@@ -1,0 +1,29 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+runner: http-conformance
+instrumented_library: xml-http-request
+instrumentation_library: "@opentelemetry/browser-instrumentation"
+scenario_contract: ../../../../../../tools/http/test-client/contract.yaml
+
+setup: otel-conformance-js install
+
+otlp_protocol: http/protobuf
+
+server:
+  run: http-mock-server --port ${PORT}
+
+scenario_run: node ../client.js
+
+expected_violations:
+  - id: instrumentation_scope_schema_url_missing
+    context:
+      actual: null
+      expected:
+        present: true
+    reason: XhrInstrumentation registers its tracer without a schema URL.
+  - id: recommended_attribute_not_present
+    context:
+      attribute_key: network.protocol.version
+      kind: client
+    reason: XhrInstrumentation does not record the network protocol version.
