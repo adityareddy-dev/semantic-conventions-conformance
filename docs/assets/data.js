@@ -151,6 +151,7 @@ export const signalKey = (type, name) => `${type}:${name}`;
  * @property {string} runner
  * @property {string} instrumented_library
  * @property {string} instrumentation_library
+ * @property {{role: string, ecosystem: string, coordinate: string, version: string}[]} [artifacts]
  * @property {string} label
  * @property {string|null} side
  * @property {string|null} [backend]

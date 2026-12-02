@@ -139,6 +139,7 @@ def render_diff(before: Mapping[str, Any], after: Mapping[str, Any]) -> str:
         old[target_id].get("signals", []) != new[target_id].get("signals", [])
         or old[target_id].get("entities", {})
         != new[target_id].get("entities", {})
+        or old[target_id].get("artifacts") != new[target_id].get("artifacts")
         or _findings(old[target_id]) != _findings(new[target_id])
         for target_id in old.keys() & new.keys()
     )

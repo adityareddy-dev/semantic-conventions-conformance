@@ -46,12 +46,53 @@ def test_minimal_spec_leaves_signal_expectations_unchecked(
     assert spec.instrumented_library == "demo"
     assert spec.instrumentation_library == "demo-instrumentation"
     assert spec.otlp_protocol == "grpc"
+    assert spec.artifacts == ()
     scenario = spec.scenarios["inference"]
     assert scenario.run == ("python", "inference.py")
     assert scenario.spans is None
     assert scenario.metrics is None
     assert scenario.events is None
     assert scenario.expected_violations == ()
+
+
+def test_artifact_selectors_are_independent_of_library_names(
+    tmp_path: Path,
+) -> None:
+    spec = load_spec(
+        write(
+            tmp_path,
+            MINIMAL
+            + """
+artifacts:
+  - {role: runtime_dependency, ecosystem: npm, coordinate: "@opentelemetry/sdk-logs"}
+""",
+        )
+    )
+    (selector,) = spec.artifacts
+    assert (selector.role, selector.ecosystem, selector.coordinate) == (
+        "runtime_dependency",
+        "npm",
+        "@opentelemetry/sdk-logs",
+    )
+
+
+@pytest.mark.parametrize(
+    "selectors",
+    [
+        "null",
+        "[]",
+        "{}",
+        "[{}]",
+        "[{role: instrumented_library, ecosystem: maven, coordinate: ' '}]",
+        "[{role: instrumented_library, ecosystem: maven, coordinate: a:b, version: 1}]",
+        "[{role: wrong, ecosystem: maven, coordinate: a:b}]",
+        "[{role: database_driver, ecosystem: wrong, coordinate: a:b}]",
+        "[&selector {role: database_driver, ecosystem: maven, coordinate: a:b}, *selector]",
+    ],
+)
+def test_artifact_selectors_reject_invalid_declarations(tmp_path, selectors):
+    with pytest.raises(SpecError, match=r"conformance.yaml.artifacts"):
+        load_spec(write(tmp_path, MINIMAL + f"artifacts: {selectors}\n"))
 
 
 def test_instrumentation_scope_exact_match_is_scoped_to_signal(

@@ -503,6 +503,10 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
+          if [[ "$ECOSYSTEM" == js ]]; then
+            # The JS producer shares the runner's artifact schema.
+            python -m pip install -e tools/runner
+          fi
           python -m pip install -e "tools/$ECOSYSTEM"
           if [[ "$ECOSYSTEM" == python ]]; then
             otel-conformance-python-relock
@@ -761,7 +765,7 @@ jobs:
           mapfile -t roots <<< "$SCENARIO_ROOTS"
           data_pathspecs=()
           for root in "${roots[@]}"; do
-            data_pathspecs+=(":(glob)$root/**/data.json")
+            data_pathspecs+=(":(glob)$root/**/data.json" ":(glob)$root/**/artifacts.json")
           done
           git add --intent-to-add -- "${roots[@]}"
           git diff --binary -- "${data_pathspecs[@]}" > "$DATA_PATCH"
@@ -784,7 +788,7 @@ jobs:
           mapfile -t roots <<< "$SCENARIO_ROOTS"
           git add --intent-to-add -- "${roots[@]}"
           if ! git diff --exit-code -- "${roots[@]}"; then
-            echo "::error::the committed data.json files are out of date — run the scenarios and commit the result"
+            echo "::error::the committed data.json or artifacts.json files are out of date — run the scenarios and commit the result"
             exit 1
           fi
 

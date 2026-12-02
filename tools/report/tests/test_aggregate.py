@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -142,6 +143,86 @@ def test_database_metadata_preserves_backend_and_instrumentation(
     assert target["label"] == "opentelemetry-javaagent"
     assert target["instrumented_library"] == "jdbc"
     assert target["instrumentation_library"] == "io.opentelemetry.javaagent"
+    assert "artifacts" not in target
+
+
+@pytest.mark.usefixtures("one_domain")
+def test_report_includes_the_java_helpers_resolved_artifacts(
+    tmp_path: Path,
+) -> None:
+    directory = write_target(
+        tmp_path, "database/java/mariadb/jdbc/opentelemetry-javaagent"
+    )
+    # The MariaDB Java agent manifest from open-telemetry/semantic-conventions-conformance#224.
+    artifacts = [
+        {
+            "role": "database_driver",
+            "ecosystem": "maven",
+            "coordinate": "org.mariadb.jdbc:mariadb-java-client",
+            "version": "3.5.10",
+        },
+        {
+            "role": "instrumentation_library",
+            "ecosystem": "maven",
+            "coordinate": "io.opentelemetry.javaagent:opentelemetry-javaagent",
+            "version": "2.31.1",
+        },
+    ]
+    (directory / "artifacts.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "generated_by": "otel-conformance-java prepare",
+                "artifacts": artifacts,
+            }
+        ),
+        encoding="utf-8",
+    )
+    report = build(tmp_path)
+    assert report["schema_version"] == 1
+    assert report["targets"][0]["artifacts"] == artifacts
+
+
+@pytest.mark.usefixtures("one_domain")
+def test_build_identifies_a_malformed_artifact_file(tmp_path: Path) -> None:
+    directory = write_target(tmp_path, "demo/python/demo/opentelemetry-demo")
+    path = directory / "artifacts.json"
+    path.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError) as raised:
+        build(tmp_path)
+    assert str(path) in str(raised.value)
+
+
+@pytest.mark.usefixtures("one_domain")
+def test_build_refuses_a_sidecar_from_a_concurrent_reduction(
+    tmp_path, monkeypatch
+):
+    directory = write_target(tmp_path, "demo/python/demo/opentelemetry-demo")
+    old = directory / "previous.json"
+    old.write_text("{}")
+    real_open = Path.open
+
+    # Model the reader that opened the old inode just before publication.
+    def open_file(path, *args, **kwargs):
+        return real_open(
+            old if path == directory / "data.json" else path, *args, **kwargs
+        )
+
+    monkeypatch.setattr(Path, "open", open_file)
+    monkeypatch.setattr(
+        _aggregate,
+        "read_artifacts",
+        lambda _: [
+            {
+                "role": "instrumentation_library",
+                "ecosystem": "pypi",
+                "coordinate": "demo",
+                "version": "2.0",
+            }
+        ],
+    )
+    with pytest.raises(RuntimeError, match="changed while reading artifacts"):
+        build(tmp_path)
 
 
 def test_the_registry_slice_holds_only_what_was_referenced() -> None:

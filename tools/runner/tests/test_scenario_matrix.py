@@ -224,7 +224,7 @@ def test_workflow_executes_and_patches_only_assigned_roots(tmp_path: Path) -> No
         (directory / "data.json").write_text("{}\n")
     git("init")
     git("add", ".")
-    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "initial")
+    initial_tree = git("write-tree").strip()
 
     env = {
         **os.environ,
@@ -248,6 +248,7 @@ def test_workflow_executes_and_patches_only_assigned_roots(tmp_path: Path) -> No
     otel-conformance() {
       echo "$1" >> "$RUN_LOG"
       printf '{"updated":true}\\n' > "$1/data.json"
+      printf '{"artifacts":[]}\\n' > "$1/artifacts.json"
       [[ "$1" != */a/native/client ]]
     }
     """
@@ -270,12 +271,13 @@ def test_workflow_executes_and_patches_only_assigned_roots(tmp_path: Path) -> No
 
     runs = (tmp_path / "runs").read_text().splitlines()
     assert Counter(runs) == Counter(str(Path(path).parent) for path in paths)
-    git("reset", "--hard", "HEAD")
+    git("read-tree", "--reset", "-u", initial_tree)
     # Renovate applies all data patches together: overlap would fail here.
     git("apply", "--index", *patches)
-    assert set(git("diff", "--cached", "--name-only").splitlines()) == {
-        str(Path(path).parent / "data.json")
+    assert set(git("diff", "--cached", "--name-only", initial_tree).splitlines()) == {
+        str(Path(path).parent / output)
         for path in paths
         if any(path.startswith(root + "/") for root in successful_roots)
+        for output in ("data.json", "artifacts.json")
     }
     assert run_step("Check the committed lock files are up to date").returncode == 1

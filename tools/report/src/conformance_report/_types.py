@@ -5,6 +5,8 @@
 
 from typing import Any, TypedDict
 
+from opentelemetry.conformance._artifacts import Artifact
+
 
 class Tally(TypedDict):
     emitted: int
@@ -36,7 +38,7 @@ class Summary(TypedDict):
     findings: int
 
 
-class ReportTarget(TypedDict):
+class _ReportTarget(TypedDict):
     id: str
     path: str
     domain: str
@@ -53,6 +55,10 @@ class ReportTarget(TypedDict):
     entities: dict[str, Any]
     findings: list[dict[str, Any]]
     summary: Summary
+
+
+class ReportTarget(_ReportTarget, total=False):
+    artifacts: list[Artifact]
 
 
 class RegistryPin(TypedDict):

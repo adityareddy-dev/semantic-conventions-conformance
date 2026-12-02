@@ -127,6 +127,21 @@ a shell, so a bare `npm ci` in `setup:` fails there.
 committed lockfile pins rather than whatever resolves today, and every package
 in the build is installed once however deep its own directory sits.
 
+A target can declare which installed packages its measurement covers:
+
+```yaml
+artifacts:
+  - role: instrumentation_library
+    ecosystem: npm
+    coordinate: "@opentelemetry/browser-instrumentation"
+```
+
+The installer checks the copy visible to the scenario against its entry in
+`package-lock.json`. A standalone install writes `output/artifacts.json`.
+During a run, the runner supplies a private staging path through
+`OTEL_CONFORMANCE_ARTIFACTS_FILE` and publishes `artifacts.json` beside
+`data.json` when all declared scenarios have completed.
+
 `relock` works the other way round: from anywhere in the repository, it
 regenerates every committed `package-lock.json` under `scenarios/` and `tools/`
 with `npm install --package-lock-only --ignore-scripts`, which installs nothing,

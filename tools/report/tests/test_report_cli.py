@@ -134,6 +134,33 @@ def test_target_changes_are_summarised_without_details(
 
 @pytest.mark.parametrize(
     "before, after",
+    [(None, "1.0"), ("1.0", None), ("1.0", "1.1"), ("1.1", "1.1")],
+)
+def test_artifact_versions_in_the_markdown_summary(
+    before: str | None, after: str | None
+) -> None:
+    def report(version: str | None) -> dict[str, Any]:
+        target: dict[str, Any] = {"id": TARGET}
+        if version is not None:
+            target["artifacts"] = [
+                {
+                    "role": "instrumentation_library",
+                    "ecosystem": "npm",
+                    "coordinate": "@opentelemetry/instrumentation-fetch",
+                    "version": version,
+                }
+            ]
+        return {"targets": [target]}
+
+    changes = _markdown.render_diff(report(before), report(after))
+    if before == after:
+        assert changes == ""
+    else:
+        assert changes == "### Conformance changes\n\n- 1 target changed\n"
+
+
+@pytest.mark.parametrize(
+    "before, after",
     [
         ({}, {"service": {"identity": ["service.name"], "description": []}}),
         ({"service": {"identity": ["service.name"], "description": []}}, {}),

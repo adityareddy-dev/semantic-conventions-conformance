@@ -51,6 +51,11 @@ backend. The library and instrumentation names come from the `conformance.yaml`
 itself, which wins over anything the path suggests. A path matching none of
 these layouts results in an error rather than a mislabeled target.
 
+When a measured target has an `artifacts.json` sidecar, its report entry
+includes `artifacts`, an array of resolved packages with `role`, `ecosystem`,
+`coordinate`, and `version`. The target page shows these under **Tested
+versions**. Older targets omit this field.
+
 The output types are in [`_types.py`](src/conformance_report/_types.py).
 Registry declarations and findings are copied through from the runner
 unchanged. `schema_version` changes when the output changes incompatibly, and

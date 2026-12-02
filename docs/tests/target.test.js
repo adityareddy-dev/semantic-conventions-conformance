@@ -98,6 +98,10 @@ test("header, verdict, section order and comparison links", async (t) => {
   const data = await load();
   const page = view(data, document.targets[0].id);
   const meta = page.querySelector(".meta");
+  assert.doesNotMatch(
+    page.querySelector("header").textContent,
+    /Tested versions/,
+  );
   assert.ok(
     meta.querySelector(
       'a[href="https://github.com/open-telemetry/demo/tree/v1/model"]',
@@ -142,6 +146,39 @@ test("header, verdict, section order and comparison links", async (t) => {
     "jdbc",
   );
   assert.match(title(data, document.targets[0].id), /jdbc.*conformance/);
+});
+
+test("the target header shows each tested artifact as text", async (t) => {
+  const document = report([
+    target({
+      artifacts: [
+        {
+          role: "database_driver",
+          ecosystem: "maven",
+          coordinate: "org.mariadb.jdbc:mariadb-java-client",
+          version: "3.5.10",
+        },
+        {
+          role: "instrumentation_library",
+          ecosystem: "npm",
+          coordinate: "<i>instrumentation</i>",
+          version: "1.0.0",
+        },
+      ],
+    }),
+  ]);
+  await setup(t, document);
+  const page = view(await load(), document.targets[0].id);
+  const header = page.querySelector(".target-head");
+  assert.equal(header.querySelector("h3").textContent, "Tested versions");
+  assert.deepEqual(
+    [...header.querySelectorAll("li")].map((row) => row.textContent),
+    [
+      "org.mariadb.jdbc:mariadb-java-client@3.5.10 (database driver, maven)",
+      "<i>instrumentation</i>@1.0.0 (instrumentation library, npm)",
+    ],
+  );
+  assert.equal(header.querySelector("i"), null);
 });
 
 test("a clean run reads as conformant and has nothing to fix", async (t) => {

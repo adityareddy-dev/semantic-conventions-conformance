@@ -4,6 +4,13 @@
 runner: browser-conformance
 instrumented_library: chrome
 instrumentation_library: "@opentelemetry/browser-instrumentation"
+artifacts:
+  - role: instrumentation_library
+    ecosystem: npm
+    coordinate: "@opentelemetry/browser-instrumentation"
+  - role: runtime_dependency
+    ecosystem: npm
+    coordinate: "@opentelemetry/sdk-logs"
 
 setup: otel-conformance-js install
 

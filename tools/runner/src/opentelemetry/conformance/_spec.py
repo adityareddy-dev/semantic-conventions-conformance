@@ -17,6 +17,8 @@ from typing import Literal, Mapping, Sequence, cast
 
 import yaml
 
+from ._artifacts import ArtifactSelector, parse_selectors
+
 SPEC_FILE = "conformance.yaml"
 OtlpProtocol = Literal["grpc", "http/protobuf"]
 DEFAULT_OTLP_PROTOCOL: OtlpProtocol = "grpc"
@@ -278,6 +280,7 @@ class PackageSpec:
     runner_config: Mapping[str, object] = field(
         default_factory=dict[str, object]
     )
+    artifacts: tuple[ArtifactSelector, ...] = ()
 
 
 def _require_mapping(value: object, where: str) -> Mapping[str, object]:
@@ -747,6 +750,7 @@ def load_spec(directory: Path) -> PackageSpec:
             "runner_config",
             "scenario_contract",
             "scenario_run",
+            "artifacts",
             "instrumented_library",
             "instrumentation_library",
             "otlp_protocol",
@@ -840,9 +844,19 @@ def load_spec(directory: Path) -> PackageSpec:
             for name, scenario in declared.items()
         }
 
+    try:
+        artifacts = (
+            parse_selectors(document["artifacts"], f"{path}.artifacts")
+            if "artifacts" in document
+            else ()
+        )
+    except ValueError as error:
+        raise SpecError(str(error)) from error
+
     return PackageSpec(
         instrumented_library=instrumented,
         instrumentation_library=instrumentation,
+        artifacts=artifacts,
         directory=directory,
         runner=_optional_string(document, "runner", str(path)),
         runner_config=dict(

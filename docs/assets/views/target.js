@@ -387,6 +387,19 @@ function header(data, { found, pin }) {
           text: `Compare all instrumentations of ${found.instrumented_library}`,
         }),
     ]),
+    found.artifacts?.length > 0 && [
+      el("h3", { text: "Tested versions" }),
+      el(
+        "ul",
+        {},
+        found.artifacts.map(({ role, ecosystem, coordinate, version }) =>
+          el("li", {}, [
+            el("code", { text: `${coordinate}@${version}` }),
+            ` (${role.replaceAll("_", " ")}, ${ecosystem})`,
+          ]),
+        ),
+      ),
+    ],
   ]);
 }
 

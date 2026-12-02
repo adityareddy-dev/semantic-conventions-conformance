@@ -34,6 +34,7 @@ from opentelemetry.conformance import (
     conformance_session,
     load_spec,
 )
+from opentelemetry.conformance._artifacts import ARTIFACTS_ENV, ARTIFACTS_FILE
 from opentelemetry.conformance._session import (
     ConformanceSession,
     _run_command,
@@ -420,6 +421,196 @@ def test_a_failing_setup_stops_the_session(
 
     with pytest.raises(RuntimeError, match="setup command"):
         opened.setup()
+
+
+@pytest.fixture
+def selected(directory: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    (directory / "conformance.yaml").write_text(
+        SPEC
+        + """
+setup: install
+artifacts:
+  - role: instrumented_library
+    ecosystem: npm
+    coordinate: demo
+"""
+    )
+    monkeypatch.setattr(_session, "check_weaver", lambda: None)
+    return directory
+
+
+def manifest(version: str, coordinate: str = "demo") -> str:
+    return json.dumps(
+        {
+            "schema_version": 1,
+            "generated_by": "demo-setup",
+            "artifacts": [
+                {
+                    "role": "instrumented_library",
+                    "ecosystem": "npm",
+                    "coordinate": coordinate,
+                    "version": version,
+                }
+            ],
+        }
+    )
+
+
+@pytest.fixture
+def installs(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    paths: list[Path] = []
+
+    def install(
+        command: tuple[str, ...], *, cwd: Path, env: Mapping[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        stage = Path(env[ARTIFACTS_ENV])
+        paths.append(stage)
+        stage.write_text(manifest(f"1.0.{len(paths)}"))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(_session, "_run_command", install)
+    return paths
+
+
+def test_repeated_setup_binds_only_the_last_install_to_a_complete_run(
+    selected: Path, installs: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = selected / "data.json"
+    sidecar = selected / ARTIFACTS_FILE
+    data.write_text("old coverage")
+    sidecar.write_text(manifest("0.9.0"))
+    monkeypatch.setenv(ARTIFACTS_ENV, str(sidecar))
+    with conformance_session(
+        selected,
+        weaver=WeaverSpec(registry="model"),
+        build_data=lambda *_: {"run": "new"},
+    ) as opened:
+        opened._ran.add("inference")
+        opened.setup()
+        opened._ran.add("tool_calling")
+        assert not opened._ran.issuperset(opened.spec.scenarios)
+        assert sidecar.read_text() == manifest("0.9.0")
+        opened._ran.add("inference")
+
+    assert len(set(installs)) == 2
+    assert all(not stage.exists() for stage in installs)
+    assert json.loads(data.read_text()) == {"run": "new"}
+    assert sidecar.read_text() == manifest("1.0.2")
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    ["setup-only", "filtered", "abort", "reduce-error", "custom", "sidecar"],
+)
+def test_only_canonical_completed_reductions_change_provenance(
+    selected: Path, installs: list[Path], outcome: str
+) -> None:
+    def reduce(*_: object) -> str:
+        if outcome == "reduce-error":
+            raise RuntimeError(outcome)
+        return "new coverage"
+
+    data = selected / "data.json"
+    sidecar = selected / ARTIFACTS_FILE
+    data.write_text("old coverage")
+    sidecar.write_text(manifest("1.0.0"))
+    destination = None
+    if outcome == "custom":
+        destination = selected / "other.json"
+        destination.hardlink_to(data)
+    elif outcome == "sidecar":
+        destination = sidecar
+
+    def run() -> None:
+        with conformance_session(
+            selected,
+            data_file=destination,
+            weaver=WeaverSpec(registry="model"),
+            build_data=reduce,
+        ) as opened:
+            if outcome == "filtered":
+                opened._ran.add("inference")
+            elif outcome != "setup-only":
+                opened._ran.update(opened.spec.scenarios)
+            if outcome == "abort":
+                raise RuntimeError(outcome)
+
+    if outcome in {"abort", "reduce-error"}:
+        with pytest.raises(RuntimeError, match=outcome):
+            run()
+    elif outcome == "sidecar":
+        with pytest.raises(SpecError, match="overwrite selected artifacts"):
+            run()
+    else:
+        run()
+    assert len(installs) == 1
+    assert data.read_text() == "old coverage"
+    assert sidecar.read_text() == manifest("1.0.0")
+    if outcome == "custom":
+        assert (
+            json.loads((selected / "other.json").read_text()) == "new coverage"
+        )
+
+
+@pytest.mark.parametrize("contents", [None, "{}", manifest("1.0.0", "other")])
+def test_a_selected_setup_must_supply_the_declared_artifacts(
+    selected: Path, monkeypatch: pytest.MonkeyPatch, contents: str | None
+) -> None:
+    def install(
+        command: tuple[str, ...], *, cwd: Path, env: Mapping[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        if contents is not None:
+            Path(env[ARTIFACTS_ENV]).write_text(contents)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(_session, "_run_command", install)
+    (selected / ARTIFACTS_FILE).write_text(manifest("0.9.0"))
+    with pytest.raises(SpecError, match="setup artifacts"):
+        with conformance_session(
+            selected, weaver=WeaverSpec(registry="model")
+        ):
+            pytest.fail("setup did not validate the installed versions")
+    assert (selected / ARTIFACTS_FILE).read_text() == manifest("0.9.0")
+
+
+def test_interrupted_publication_never_labels_new_data_with_old_versions(
+    selected: Path, installs: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sidecar = selected / ARTIFACTS_FILE
+    original = Path.replace
+
+    def replace_file(source: Path, destination: Path) -> Path:
+        if destination == sidecar:
+            raise OSError("interrupted sidecar publication")
+        return original(source, destination)
+
+    monkeypatch.setattr(Path, "replace", replace_file)
+    sidecar.write_text(manifest("1.0.0"))
+    with pytest.raises(OSError, match="interrupted sidecar"):
+        with conformance_session(
+            selected,
+            weaver=WeaverSpec(registry="model"),
+            build_data=lambda *_: "new",
+        ) as opened:
+            opened._ran.update(opened.spec.scenarios)
+    assert json.loads((selected / "data.json").read_text()) == "new"
+    assert not sidecar.exists()
+    assert len(installs) == 1
+
+
+def test_overlapping_runs_cannot_mix_one_targets_reports(
+    selected: Path, installs: list[Path]
+) -> None:
+    weaver = WeaverSpec(registry="model")
+    with conformance_session(selected, weaver=weaver):
+        with pytest.raises(SpecError, match="cannot lock"):
+            with conformance_session(selected, weaver=weaver):
+                pytest.fail(
+                    "another session has already installed this target"
+                )
+    with conformance_session(selected, weaver=weaver):
+        pass
+    assert len(installs) == 2
 
 
 def test_declared_paths_resolve_against_the_package(

@@ -6,11 +6,17 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Iterable, Literal, Mapping
 
 from opentelemetry.conformance import Domain
 from opentelemetry.conformance import domain as load_domain
+from opentelemetry.conformance._artifacts import (
+    ARTIFACTS_FILE,
+    Artifact,
+    read_artifacts,
+)
 
 from ._discover import DATA_FILE, Target, discover
 from ._types import Report, ReportTarget, Signal, Summary, Tally
@@ -156,6 +162,25 @@ def _referenced(
     return slice_
 
 
+def _measurement(
+    directory: Path,
+) -> tuple[dict[str, Any], list[Artifact] | None]:
+    path = directory / DATA_FILE
+    with path.open(encoding="utf-8") as stream:
+        data = json.load(stream)
+        try:
+            artifacts = read_artifacts(directory / ARTIFACTS_FILE)
+        except FileNotFoundError:
+            return data, None
+        # A completed run replaces data.json before publishing its sidecar.
+        # If that happened between our two reads, rebuild from the new pair.
+        if not os.path.samestat(os.fstat(stream.fileno()), path.stat()):
+            raise RuntimeError(
+                f"{path} changed while reading artifacts. Rebuild the report."
+            )
+    return data, artifacts
+
+
 def build(root: Path) -> Report:
     """Build a report from the measured targets under ``root``."""
     targets = discover(root)
@@ -163,39 +188,34 @@ def build(root: Path) -> Report:
         raise RuntimeError(f"no conformance directories found under {root}")
     domains = _domains(targets)
 
-    reductions = {
-        target.id: json.loads(
-            (target.directory / DATA_FILE).read_text(encoding="utf-8")
-        )
-        for target in targets
-    }
+    reductions: dict[str, dict[str, Any]] = {}
 
     built: list[ReportTarget] = []
     for target in targets:
-        data = reductions[target.id]
+        data, artifacts = _measurement(target.directory)
+        reductions[target.id] = data
         found = domains[_runner(target)]
         signals = signal_coverage(data, found.coverage_model)
-        built.append(
-            {
-                "id": target.id,
-                "path": target.path,
-                "domain": target.domain,
-                "language": target.language,
-                "side": target.side,
-                "backend": target.backend,
-                "runner": _runner(target),
-                "instrumented_library": target.spec.instrumented_library,
-                "instrumentation_library": (
-                    target.spec.instrumentation_library
-                ),
-                "label": target.instrumentation,
-                "scenario_classes": sorted(target.spec.scenarios),
-                "signals": signals,
-                "entities": data.get("entities", {}),
-                "findings": data.get("findings", []),
-                "summary": _summary(signals, len(data.get("findings", []))),
-            }
-        )
+        entry: ReportTarget = {
+            "id": target.id,
+            "path": target.path,
+            "domain": target.domain,
+            "language": target.language,
+            "side": target.side,
+            "backend": target.backend,
+            "runner": _runner(target),
+            "instrumented_library": target.spec.instrumented_library,
+            "instrumentation_library": target.spec.instrumentation_library,
+            "label": target.instrumentation,
+            "scenario_classes": sorted(target.spec.scenarios),
+            "signals": signals,
+            "entities": data.get("entities", {}),
+            "findings": data.get("findings", []),
+            "summary": _summary(signals, len(data.get("findings", []))),
+        }
+        if artifacts is not None:
+            entry["artifacts"] = artifacts
+        built.append(entry)
 
     registry: dict[str, Any] = {}
     for name, found in sorted(domains.items()):

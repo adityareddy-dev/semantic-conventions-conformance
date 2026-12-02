@@ -17,6 +17,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +33,12 @@ from typing import (
     TypeVar,
 )
 
+from ._artifacts import (
+    ARTIFACTS_ENV,
+    ARTIFACTS_FILE,
+    ArtifactSelector,
+    parse_artifacts,
+)
 from ._checks import check, stable_signal_names
 from ._coverage import coverage
 from ._env import (
@@ -168,6 +175,8 @@ class ConformanceSession:
         self._data_file = data_file
         self._build_data = build_data
         self._ran: set[str] = set()
+        self._artifact_run = ExitStack()
+        self._setup_artifacts: bytes | None = None
 
     @property
     def spec(self) -> PackageSpec:
@@ -181,6 +190,8 @@ class ConformanceSession:
                 f"{name!r} is not declared in {self._spec.directory}; "
                 f"declared: {sorted(self._spec.scenarios)}"
             )
+        if self._spec.artifacts and self._setup_artifacts is None:
+            raise SpecError("run setup before collecting selected artifacts")
         from ._weaver import (  # noqa: PLC0415
             WeaverLiveCheck,
         )
@@ -346,12 +357,51 @@ class ConformanceSession:
         No OTLP endpoint is in its environment, so whatever it emits stays
         invisible to the checks.
         """
+        if not self._spec.artifacts:
+            return self._setup({})
+
+        # Reinstalling starts a new run. Reports from two installations
+        # cannot describe a single set of tested versions.
+        self._finish_artifact_run()
+        output = self._spec.directory / "output"
+        output.mkdir(parents=True, exist_ok=True)
+        with (
+            ExitStack() as stack,
+            TemporaryDirectory(dir=output, prefix="artifacts-") as root,
+        ):
+            stack.enter_context(_lock_artifact_run(output))
+            path = Path(root).resolve() / ARTIFACTS_FILE
+            completed = self._setup({ARTIFACTS_ENV: str(path)})
+            try:
+                contents = path.read_bytes()
+                records = parse_artifacts(
+                    json.loads(contents.decode("utf-8")), str(path)
+                )
+            except (OSError, ValueError) as error:
+                raise SpecError(
+                    f"{path}: invalid setup artifacts: {error}"
+                ) from error
+            resolved = {
+                ArtifactSelector(r["role"], r["ecosystem"], r["coordinate"])
+                for r in records
+            }
+            if resolved != set(self._spec.artifacts):
+                raise SpecError(
+                    f"{path}: setup artifacts do not match declared selectors"
+                )
+            self._setup_artifacts = contents
+            self._artifact_run = stack.pop_all()
+            return completed
+
+    def _setup(
+        self, injected: Mapping[str, str]
+    ) -> subprocess.CompletedProcess[str] | None:
         if self._spec.setup is None:
             return None
         completed = _run_command(
             self._spec.setup,
             cwd=self._spec.directory,
-            env=self._env({}, {}),
+            env=self._env({}, injected),
         )
         if completed.returncode != 0:
             raise RuntimeError(
@@ -395,6 +445,18 @@ class ConformanceSession:
         complete — the data file records what a run emitted either way. Only a
         run that *raised* is incomplete; :meth:`__exit__` skips this then.
         """
+        try:
+            self._write_results()
+        finally:
+            self._finish_artifact_run()
+
+    def _finish_artifact_run(self) -> None:
+        if self._spec.artifacts:
+            self._ran.clear()
+            self._setup_artifacts = None
+            self._artifact_run.close()
+
+    def _write_results(self) -> None:
         if self._ran != set(self._spec.scenarios):
             return
         expected_reports = {f"{name}.json" for name in self._spec.scenarios}
@@ -402,8 +464,38 @@ class ConformanceSession:
             if report.name in expected_reports:
                 report.unlink()
         data = self._build_data(self._report_dir, self._spec)
+        contents = json.dumps(data, indent=2) + "\n"
         self._data_file.parent.mkdir(parents=True, exist_ok=True)
-        self._data_file.write_text(json.dumps(data, indent=2) + "\n")
+        if not self._spec.artifacts:
+            self._data_file.write_text(contents)
+            return
+
+        destination = self._data_file.resolve()
+        directory = self._spec.directory
+        artifacts = directory / ARTIFACTS_FILE
+        if destination == artifacts.resolve():
+            raise SpecError(
+                f"data file would overwrite selected artifacts: {artifacts}"
+            )
+        with TemporaryDirectory(
+            dir=destination.parent, prefix=".conformance-"
+        ) as root:
+            pending = Path(root)
+            pending_data = pending / DEFAULT_DATA_FILE
+            pending_data.write_text(contents)
+            if destination != (directory / DEFAULT_DATA_FILE).resolve():
+                pending_data.replace(destination)
+                return
+            if self._setup_artifacts is None:
+                raise SpecError(
+                    "complete setup before publishing selected artifacts"
+                )
+            # Stage both files before touching the old pair. If interrupted
+            # between renames, data can only be missing its version record.
+            (pending / ARTIFACTS_FILE).write_bytes(self._setup_artifacts)
+            artifacts.unlink(missing_ok=True)
+            pending_data.replace(destination)
+            (pending / ARTIFACTS_FILE).replace(artifacts)
 
     def __enter__(self) -> ConformanceSession:
         return self
@@ -418,6 +510,30 @@ class ConformanceSession:
         # committed data file with half a run.
         if exc_type is None:
             self.close()
+        else:
+            self._finish_artifact_run()
+
+
+@contextmanager
+def _lock_artifact_run(output: Path) -> Generator[None, None, None]:
+    """Keep the target's installation and raw reports owned by one run."""
+    path = output / ".artifacts.lock"
+    with path.open("a+b") as lock:
+        try:
+            if sys.platform == "win32":
+                import msvcrt  # noqa: PLC0415
+
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl  # noqa: PLC0415
+
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise SpecError(
+                f"cannot lock {path} for this run: {error}"
+            ) from error
+        yield
 
 
 def _run_command(
@@ -528,7 +644,9 @@ def conformance_session(
     that scenario runs and otherwise left alone. ``build_data``, given that
     directory and the spec after a complete run, returns the data to write to
     ``data_file``; it defaults to the attributes each declared span carried,
-    plus the metrics and events the run produced.
+    plus the metrics and events the run produced. When the package selects
+    artifacts, setup records their resolved versions for this session. A
+    complete run publishes them alongside the package's default data file.
     """
     check_weaver()
     spec = spec or load_spec(Path(directory))

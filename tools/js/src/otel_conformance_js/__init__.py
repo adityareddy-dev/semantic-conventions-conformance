@@ -12,7 +12,8 @@ the install. That step is here instead.
 ``install``
     What a package's ``setup:`` runs. Installs the whole npm workspace from
     its committed lockfile, so a scenario gets the versions the lockfile pins
-    rather than whatever resolves today.
+    rather than whatever resolves today. Records the installed versions of
+    the scenario's selected artifacts.
 
 ``relock``
     Regenerates every committed ``package-lock.json`` under ``scenarios/``
@@ -30,6 +31,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Sequence
+
+from ._artifacts import record_artifacts
 
 # The file that marks the root of the Node build. Searched for upwards from the
 # scenario directory, so a scenario says nothing about how deep it is nested.
@@ -197,7 +200,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # From the build root, so every scenario in it installs the same tree
     # however deep its own directory sits.
     try:
-        return subprocess.call(  # noqa: S603
+        status = subprocess.call(  # noqa: S603
             npm_command(), cwd=root, creationflags=CREATION_FLAGS
         )
     except FileNotFoundError:
@@ -208,6 +211,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    if status != 0:
+        return status
+    try:
+        record_artifacts(Path.cwd(), root / BUILD_MARKER)
+    except (ValueError, OSError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
