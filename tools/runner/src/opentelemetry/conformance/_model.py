@@ -40,7 +40,13 @@ from typing import Any, cast
 
 import yaml
 
-from ._registry import cache_dir, check_weaver, weaver_version
+from ._registry import (
+    cache_dir,
+    check_weaver,
+    local_registry,
+    parse_git_registry,
+    weaver_version,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +64,8 @@ _PUBLISHED = "manifest/2.0"
 _REGISTRY_PATH = re.compile(
     r"^(?P<source>.+?)(?:@(?P<refspec>.+?))?(?:\[(?P<sub_folder>.+?)])?$"
 )
+# A ref that keeps naming the same files: a commit or a release tag.
+_FIXED_REF = re.compile(r"[0-9a-fA-F]{40}|v?\d+\.\d+\.\d+")
 # How many models each of the cache's pinned and working-tree directories
 # keeps, most recently used first.
 _KEPT_MODELS = 8
@@ -351,13 +359,35 @@ def _definitions(root: Path) -> list[tuple[str, Path]]:
     return sorted(found)
 
 
-def _dependencies(root: Path) -> list[dict[str, Any]] | None:
-    """The dependencies ``root``'s manifest declares.
+def git_dependencies(registry: Path) -> dict[str, Path]:
+    """Where the git dependencies of ``registry`` are on disk, by schema URL.
 
-    ``None`` when the manifest is a published one: weaver reads the resolved
-    registry it points at instead of anything here. Also ``None`` when it
-    can't be read, so weaver runs and reports why.
+    Weaver clones a git dependency every time it starts, which is once per
+    scenario. One at a commit or a release tag is the same every time, so it
+    is fetched into the cache here instead. Any other is left to weaver, and
+    so is one that can't be fetched as a GitHub archive.
     """
+    found: dict[str, Path] = {}
+    for dependency in _dependencies(registry) or []:
+        path = str(dependency.get("registry_path"))
+        declared = parse_git_registry(path)
+        if declared is None or not _FIXED_REF.fullmatch(declared.ref or ""):
+            continue
+        try:
+            folder = local_registry(path)
+        except RuntimeError as error:
+            logger.warning("Weaver has to clone %s: %s", path, error)
+            continue
+        # Weaver refuses a folder whose manifest names another schema URL,
+        # though not a clone.
+        schema_url = (_manifest(folder) or {}).get("schema_url")
+        if schema_url and schema_url == dependency.get("schema_url"):
+            found[str(schema_url)] = folder
+    return found
+
+
+def _manifest(root: Path) -> dict[str, object] | None:
+    """``root``'s manifest: empty without one, ``None`` if it can't be read."""
     for name in _MANIFESTS:
         manifest = root / name
         if manifest.is_file():
@@ -365,23 +395,35 @@ def _dependencies(root: Path) -> list[dict[str, Any]] | None:
                 loaded = yaml.safe_load(manifest.read_text(encoding="utf-8"))
             except (yaml.YAMLError, UnicodeDecodeError):
                 return None
-            if not isinstance(loaded, dict):
-                return []
-            fields = cast("dict[str, object]", loaded)
-            if fields.get("file_format") == _PUBLISHED or any(
-                key in fields
-                for key in ("resolved_registry_uri", "resolved_schema_uri")
-            ):
-                return None
-            declared = fields.get("dependencies")
-            if not isinstance(declared, list):
-                return []
-            return [
-                cast("dict[str, Any]", entry)
-                for entry in cast("list[object]", declared)
-                if isinstance(entry, dict)
-            ]
-    return []
+            if isinstance(loaded, dict):
+                return cast("dict[str, object]", loaded)
+            break
+    return {}
+
+
+def _dependencies(root: Path) -> list[dict[str, Any]] | None:
+    """The dependencies ``root``'s manifest declares.
+
+    ``None`` when the manifest is a published one: weaver reads the resolved
+    registry it points at instead of anything here. Also ``None`` when it
+    can't be read, so weaver runs and reports why.
+    """
+    fields = _manifest(root)
+    if (
+        fields is None
+        or fields.get("file_format") == _PUBLISHED
+        or "resolved_registry_uri" in fields
+        or "resolved_schema_uri" in fields
+    ):
+        return None
+    declared = fields.get("dependencies")
+    if not isinstance(declared, list):
+        return []
+    return [
+        cast("dict[str, Any]", entry)
+        for entry in cast("list[object]", declared)
+        if isinstance(entry, dict)
+    ]
 
 
 def _local(source: str, root: Path) -> Path | None:

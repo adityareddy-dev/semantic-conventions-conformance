@@ -637,6 +637,11 @@ registry doesn't declare, but that the instrumentation is right to set, is not
 a finding about it. Filter only those: something an implementation should fix
 stays reported. `--weaver-config` replaces both.
 
+If the registry depends on another one through a git URL at a commit or a
+release tag, the runner fetches that one into `$SEMCONV_CACHE` once and adds
+its folder to this config, under `[resolve.schema_url_overrides]`. Without
+that, or with your own `--weaver-config`, weaver clones it for every scenario.
+
 `--data-command` replaces the built-in coverage reduction with a shell command
 run after a complete (unfiltered) run: `"$1"` is the report directory, `"$2"`
 the instrumented library, `"$3"` the instrumentation library, and the JSON it
