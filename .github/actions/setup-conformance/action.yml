@@ -2,7 +2,7 @@ name: Set up conformance
 description: Install a conformance runner and the Weaver release it is pinned to
 
 inputs:
-  runner:
+  domain:
     description: "Conventions to check: gen-ai, http, database, rpc or browser"
     required: true
 
@@ -22,24 +22,35 @@ runs:
       run: bash .github/scripts/install-weaver.sh
 
     - name: Set up uv
+      id: uv
       uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      env:
+        UV_NO_MODIFY_PATH: "1" # leaves the job its own uv
       with:
         version: "0.13.7"
+        enable-cache: false
 
     - name: Install the runner
       id: runner
       shell: bash
       env:
-        RUNNER: ${{ inputs.runner }}
+        DOMAIN: ${{ inputs.domain }}
+        UV: ${{ steps.uv.outputs.uv-path }}
       run: |
         set -euo pipefail
         repository="$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)"
-        uv sync --project "$repository/tools/$RUNNER/runner"
-        bin="$repository/tools/$RUNNER/runner/.venv/bin"
-        # Last on PATH, so a scenario still finds its own python first.
+        export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/conformance"
+        # Inexact keeps the domains an earlier use of this action installed.
+        "$UV" sync --frozen --inexact \
+          --project "$repository/tools/${DOMAIN:?}/runner"
+        # The commands that start this repository's scenarios.
+        "$UV" pip install --python "$UV_PROJECT_ENVIRONMENT" --no-deps \
+          "$repository"/tools/{java,js,ruby,dotnet,php,go,obi,rust}
+        bin="$UV_PROJECT_ENVIRONMENT/bin"
+        # Last on PATH, so a scenario still finds its own python and uv first.
         sudo tee /usr/local/bin/otel-conformance > /dev/null <<EOF
         #!/bin/sh
-        PATH="\$PATH:$bin" exec "$bin/otel-conformance" "\$@"
+        PATH="\$PATH:$bin:${UV%/*}" exec "$bin/otel-conformance" "\$@"
         EOF
         sudo chmod +x /usr/local/bin/otel-conformance
         echo "path=$repository" >> "$GITHUB_OUTPUT"

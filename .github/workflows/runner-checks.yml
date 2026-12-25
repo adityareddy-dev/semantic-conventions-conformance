@@ -112,23 +112,20 @@ jobs:
       group: ${{ github.workflow }}-setup-action-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
       cancel-in-progress: true
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Set up conformance
+        id: conformance
         uses: $/.github/actions/setup-conformance
         with:
-          runner: gen-ai
+          domain: gen-ai
 
-      # From another directory, as a different repository would run it.
+      # No checkout, so this uses only what the action leaves behind.
       - name: Run a scenario
-        working-directory: ${{ runner.temp }}
+        env:
+          CONFORMANCE: ${{ steps.conformance.outputs.path }}
         run: |
           otel-conformance \
-            "$GITHUB_WORKSPACE/scenarios/gen-ai/python/openai/opentelemetry-openai" \
-            --scenario inference --report-only --data-file data.json
+            "$CONFORMANCE/scenarios/gen-ai/js/openai/opentelemetry-openai" \
+            --scenario embeddings --report-only
 
   lint:
     name: Lint
@@ -147,9 +144,11 @@ jobs:
         with:
           version: "0.13.7"
 
-      - name: Check the GenAI runner lockfile
-        working-directory: tools/gen-ai/runner
-        run: uv lock --check
+      - name: Check the runner lockfiles
+        run: |
+          for domain in browser database gen-ai http rpc; do
+            uv lock --check --project "tools/$domain/runner"
+          done
 
       - name: Run ruff
         uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0

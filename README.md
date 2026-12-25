@@ -44,15 +44,18 @@ runner and the Weaver release it is pinned to on a Linux x64 GitHub runner:
 - uses: open-telemetry/semantic-conventions-conformance/.github/actions/setup-conformance@<commit> # main
   id: conformance
   with:
-    runner: gen-ai
+    domain: gen-ai
 - run: otel-conformance path/to/directory --report-only
 ```
 
-The commit also pins the registry, the policies and the mock servers. With the
-branch named after it, Renovate moves the commit along. The runner's README
-describes [the directory](tools/runner#a-conformance-directory). To run a
-scenario from this repository, start its path with
-`${{ steps.conformance.outputs.path }}`.
+The commit also pins the runner's Python packages, the registry, the policies
+and the mock servers. Keep `# main` after it: Renovate needs the branch name to
+update the commit. For a second domain, use the action again.
+
+The runner's README describes
+[the directory](tools/runner#a-conformance-directory). To run a scenario from
+this repository, start its path with `${{ steps.conformance.outputs.path }}`
+and set up its language in the job.
 
 ## Published results
 

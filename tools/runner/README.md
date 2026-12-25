@@ -6,6 +6,8 @@ against expectations declared in YAML. It carries no semantic conventions of
 its own — you tell it which registry and policies to validate against.
 
 Not on PyPI yet — install it from a checkout: `pip install -e tools/runner`.
+In another repository's workflow, use
+[`setup-conformance`](../../README.md#running-it-in-another-repository).
 A Python scenario also wants [`tools/python`](../python), the launcher its
 `run` command names.
 
