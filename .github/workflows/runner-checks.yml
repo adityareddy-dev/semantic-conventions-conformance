@@ -118,7 +118,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up conformance
-        uses: ./.github/actions/setup-conformance
+        uses: $/.github/actions/setup-conformance
         with:
           runner: gen-ai
 
