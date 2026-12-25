@@ -1,0 +1,30 @@
+name: Try the setup action's own job
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  setup-action:
+    name: Setup action
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-setup-action-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Set up conformance
+        id: conformance
+        uses: $/.github/actions/setup-conformance
+        with:
+          domain: gen-ai
+
+      # No checkout, so this uses only what the action leaves behind.
+      - name: Run a scenario
+        env:
+          CONFORMANCE: ${{ steps.conformance.outputs.path }}
+        run: |
+          otel-conformance \
+            "$CONFORMANCE/scenarios/gen-ai/js/openai/opentelemetry-openai" \
+            --scenario embeddings --report-only
