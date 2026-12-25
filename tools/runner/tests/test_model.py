@@ -380,19 +380,82 @@ _IDS = [
 ]
 
 
+_CORE = "https://example.com/schemas/core/1.44.0"
+
+
 def _depending_on(path: Path, registry_path: str | None) -> Path:
     return _registry(
         path,
         "name: demo\n"
         "schema_url: https://example.com/schemas/demo/1.0.0\n"
         "dependencies:\n"
-        "  - schema_url: https://example.com/schemas/core/1.44.0\n"
+        f"  - schema_url: {_CORE}\n"
         + (
             f"    registry_path: {registry_path}\n"
             if registry_path is not None
             else ""
         ),
     )
+
+
+_FIXED = {"commit", "commit-upper", "tag", "tag-bare"}
+
+
+def _fetching(
+    monkeypatch: pytest.MonkeyPatch, folder: Path | None
+) -> list[str]:
+    """Fetches answered with ``folder``, or failing without one."""
+    fetched: list[str] = []
+
+    def local_registry(value: str) -> Path:
+        fetched.append(value)
+        if folder is None:
+            raise RuntimeError("not found")
+        return folder
+
+    monkeypatch.setattr(_model, "local_registry", local_registry)
+    return fetched
+
+
+@pytest.mark.parametrize(
+    ("name", "registry_path"), zip(_IDS, _DEPENDENCIES), ids=_IDS
+)
+def test_a_git_dependency_is_fetched_only_at_a_fixed_ref(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    registry_path: str | None,
+) -> None:
+    core = _registry(tmp_path / "core", f"schema_url: {_CORE}\n")
+    fetched = _fetching(monkeypatch, core)
+    registry = _depending_on(tmp_path / "model", registry_path)
+
+    found = _model.git_dependencies(registry)
+
+    assert found == ({_CORE: core} if name in _FIXED else {})
+    assert fetched == ([registry_path] if name in _FIXED else [])
+
+
+def test_a_dependency_with_another_schema_url_is_left_to_weaver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core = _registry(
+        tmp_path / "core", "schema_url: https://example.com/core/1.44.0-dev\n"
+    )
+    _fetching(monkeypatch, core)
+    registry = _depending_on(tmp_path / "model", _DEPENDENCIES[0])
+
+    assert _model.git_dependencies(registry) == {}
+
+
+def test_a_dependency_that_cannot_be_fetched_is_left_to_weaver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetched = _fetching(monkeypatch, None)
+    registry = _depending_on(tmp_path / "model", _DEPENDENCIES[0])
+
+    assert _model.git_dependencies(registry) == {}
+    assert fetched == [_DEPENDENCIES[0]]
 
 
 @pytest.mark.parametrize("registry_path", _DEPENDENCIES, ids=_IDS)

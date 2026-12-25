@@ -13,15 +13,17 @@ and any advice policies of its own.
 from __future__ import annotations
 
 import inspect
+import json
 import sys
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Callable
 
-from ._model import coverage_model_for
+from ._model import coverage_model_for, git_dependencies
 from ._model import load as load_coverage_model
 from ._registry import cache_dir, check_weaver, provision
 from ._report import ClassifySpan
@@ -111,16 +113,35 @@ class Domain:
         every table in either file is one more thing left out, and neither
         file overrides a key of the other's.
         """
-        sources = [_RUNNER_CONFIG] + ([self.config] if self.config else [])
         assembled = cache_dir() / "weaver-config" / f"{self.name}.toml"
         assembled.parent.mkdir(parents=True, exist_ok=True)
-        assembled.write_text(
-            "\n".join(
-                source.read_text(encoding="utf-8") for source in sources
-            ),
-            encoding="utf-8",
-        )
+        assembled.write_text(self._config_text(), encoding="utf-8")
         return assembled
+
+    def _config_text(self) -> str:
+        sources = [_RUNNER_CONFIG] + ([self.config] if self.config else [])
+        return "\n".join(
+            source.read_text(encoding="utf-8") for source in sources
+        )
+
+    def _config_for(self, registry: Path) -> Path:
+        """``weaver_config``, plus where ``registry``'s dependencies are.
+
+        Named after what it holds, since runs against two registries can
+        share a cache.
+        """
+        folders = git_dependencies(registry)
+        if not folders:
+            return self.weaver_config
+        lines = [self._config_text(), "[resolve.schema_url_overrides]"]
+        for schema_url, folder in folders.items():
+            path = json.dumps(folder.as_posix(), ensure_ascii=False)
+            lines.append(f"{json.dumps(schema_url)} = {path}")
+        text = "\n".join(lines) + "\n"
+        digest = sha256(text.encode()).hexdigest()[:12]
+        config = self.weaver_config.with_name(f"{self.name}-{digest}.toml")
+        config.write_text(text, encoding="utf-8")
+        return config
 
     def weaver_defaults(
         self,
@@ -153,7 +174,7 @@ class Domain:
                 str(p) for p in (_RUNNER_POLICIES, self.policies) if p
             ),
             advice_data=advice_data,
-            config=str(self.weaver_config),
+            config=str(self._config_for(registry)),
         )
 
     @property

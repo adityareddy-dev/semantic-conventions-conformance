@@ -99,6 +99,26 @@ def test_a_domain_without_a_config_gets_the_runners(domain) -> None:
     assert signal_types(domain().weaver_config) == ["resource"]
 
 
+def test_weaver_is_told_where_the_registrys_dependencies_are(
+    domain, tmp_path, monkeypatch
+) -> None:
+    core = "https://example.com/schemas/core/1.44.0"
+    monkeypatch.setattr(
+        _domain, "git_dependencies", lambda registry: {core: registry / "core"}
+    )
+    ours, theirs = (
+        Path(domain().weaver_defaults(tmp_path / name).config)
+        for name in ("ours", "theirs")
+    )
+
+    folder = (tmp_path / "ours" / "core").as_posix()
+    assert signal_types(ours) == ["resource"]
+    assert ours.read_text().endswith(
+        f'\n[resolve.schema_url_overrides]\n"{core}" = "{folder}"\n'
+    )
+    assert ours != theirs
+
+
 def test_the_cli_names_the_command_that_was_run(
     domain, capsys: pytest.CaptureFixture[str]
 ) -> None:
