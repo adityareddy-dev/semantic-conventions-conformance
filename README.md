@@ -35,6 +35,26 @@ against expectations declared in YAML.
 To run a scenario, open its domain README above and follow the linked run
 instructions.
 
+## Running it in another repository
+
+[`setup-conformance`](.github/actions/setup-conformance) installs one domain's
+runner and the Weaver release it is pinned to on a Linux x64 GitHub runner:
+
+```yaml
+- uses: open-telemetry/semantic-conventions-conformance/.github/actions/setup-conformance@<commit>
+  id: conformance
+  with:
+    runner: gen-ai
+- run: otel-conformance path/to/directory --report-only
+```
+
+The commit also pins the registry, the policies and the mock servers. The
+runner's README describes [the directory](tools/runner#a-conformance-directory).
+To run a scenario from this repository, start its path with
+`${{ steps.conformance.outputs.path }}`.
+
+## Published results
+
 What every scenario currently emits is published at
 [open-telemetry.github.io/semantic-conventions-conformance](https://open-telemetry.github.io/semantic-conventions-conformance/).
 

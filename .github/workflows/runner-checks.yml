@@ -105,6 +105,31 @@ jobs:
           skipped = [case.get("name") for case in cases if case.find("skipped") is not None]
           assert not skipped, f"Redis connection cases skipped: {skipped}"
 
+  setup-action:
+    name: Setup action
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-setup-action-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up conformance
+        uses: ./.github/actions/setup-conformance
+        with:
+          runner: gen-ai
+
+      # From another directory, as a different repository would run it.
+      - name: Run a scenario
+        working-directory: ${{ runner.temp }}
+        run: |
+          otel-conformance \
+            "$GITHUB_WORKSPACE/scenarios/gen-ai/python/openai/opentelemetry-openai" \
+            --scenario inference --report-only --data-file data.json
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
